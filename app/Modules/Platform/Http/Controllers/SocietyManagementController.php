@@ -387,6 +387,12 @@ class SocietyManagementController extends Controller
                 'user_type' => 'society',
                 'is_active' => true,
             ]);
+        } elseif ($user->user_type === 'society' && ! empty($rawPassword)) {
+            $user->update([
+                'name' => $name,
+                'phone' => $normalizedPhone,
+                'password' => Hash::make($rawPassword),
+            ]);
         }
 
         $role = Role::query()->where('scope', 'society')->where('slug', 'society_admin')->firstOrFail();
