@@ -13,6 +13,7 @@ use App\Modules\Communication\Models\NoticeAcknowledgement;
 use App\Modules\Communication\Models\Poll;
 use App\Modules\Communication\Models\PollOption;
 use App\Modules\Communication\Models\PollVote;
+use App\Modules\Integrations\Services\NotificationDispatcherService;
 use App\Modules\Platform\Models\Society;
 use App\Modules\Society\Models\Flat;
 use App\Modules\Society\Models\Resident;
@@ -41,22 +42,10 @@ class CommunicationController extends Controller
             ->orderByDesc('id');
 
         if (! $isManager) {
-            $flats = Flat::query()
-                ->whereIn('id', function ($q) use ($user): void {
-                    $q->select('flat_id')
-                        ->from('residents')
-                        ->where('account_status', 'active')
-                        ->where(function ($r) use ($user): void {
-                            $r->where('user_id', $user->id);
-                            if ($user->phone) {
-                                $r->orWhere('mobile', $user->phone);
-                            }
-                        });
-                })
-                ->get(['id', 'building_id']);
-
-            $flatIds = $flats->pluck('id')->all();
-            $buildingIds = $flats->pluck('building_id')->unique()->all();
+            $flatIds = Resident::resolveActiveFlatIdsForUser($user);
+            $buildingIds = $flatIds !== []
+                ? Flat::query()->whereIn('id', $flatIds)->pluck('building_id')->unique()->all()
+                : [];
 
             $query->where('is_published', true)
                 ->where(function ($q) use ($flatIds, $buildingIds): void {
@@ -106,6 +95,14 @@ class CommunicationController extends Controller
         ]);
 
         $this->auditLogger->log('notice.published', 'notices', $request->user()?->id, $society->id, Notice::class, $notice->id, null, ['target_scope' => $notice->target_scope], $request);
+
+        app(NotificationDispatcherService::class)->broadcastSociety(
+            $society,
+            'notice',
+            "Notice: {$notice->title}",
+            str($notice->content)->limit(140)->toString(),
+            ['notice_id' => $notice->id, 'category' => $notice->category],
+        );
 
         return ApiResponse::created($notice->load(['publisher:id,name', 'building:id,name', 'flat:id,flat_number']), 'Notice published.');
     }

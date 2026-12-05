@@ -7,6 +7,7 @@ use App\Core\Support\IndianFormats;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Modules\Gatekeeper\Models\Delivery;
+use App\Modules\Integrations\Services\NotificationDispatcherService;
 use App\Modules\Platform\Models\Society;
 use App\Modules\Society\Models\Resident;
 use Illuminate\Http\JsonResponse;
@@ -74,7 +75,18 @@ class DeliveryGateController extends Controller
             'notes' => $validated['notes'] ?? null,
         ]);
 
-        return ApiResponse::created($delivery->load(['flat.building:id,name,code', 'gate:id,name,code']), 'Delivery logged.');
+        $delivery->load(['flat.building:id,name,code', 'gate:id,name,code']);
+
+        app(NotificationDispatcherService::class)->notifyFlatResidents(
+            $society,
+            (int) $delivery->flat_id,
+            'delivery_arrival',
+            "Parcel from {$delivery->courier_company} at gate",
+            "Flat {$delivery->flat?->flat_number} • {$delivery->package_type} by {$delivery->delivery_agent_name}.",
+            ['delivery_id' => $delivery->id, 'status' => $delivery->status],
+        );
+
+        return ApiResponse::created($delivery, 'Delivery logged.');
     }
 
     public function collect(Request $request, Delivery $delivery): JsonResponse
@@ -85,13 +97,15 @@ class DeliveryGateController extends Controller
 
         $validated = $request->validate([
             'status' => ['nullable', Rule::in(['collected_at_gate', 'delivered_to_flat', 'returned'])],
-            'collected_by_name' => ['required', 'string', 'max:120'],
+            'collected_by_name' => ['nullable', 'string', 'max:120'],
         ]);
 
         $delivery->update([
             'status' => $validated['status'] ?? 'collected_at_gate',
             'collected_at' => now(),
-            'collected_by_name' => $validated['collected_by_name'],
+            'collected_by_name' => ! empty($validated['collected_by_name'])
+                ? $validated['collected_by_name']
+                : ($request->user()?->name ?: 'Resident / Gate Desk'),
         ]);
 
         return ApiResponse::success($delivery->fresh(['flat.building:id,name,code']), 'Delivery status updated.');

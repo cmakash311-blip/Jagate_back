@@ -26,7 +26,19 @@ class DomesticHelpGateController extends Controller
             $query->where('is_active', $request->boolean('is_active'));
         }
 
-        return ApiResponse::success(['domestic_workers' => $query->get()]);
+        $openWorkerIds = DomesticWorkerAttendance::query()
+            ->where('status', 'inside')
+            ->pluck('domestic_worker_id')
+            ->flip();
+
+        $workers = $query->get()->map(function (DomesticWorker $worker) use ($openWorkerIds) {
+            $item = $worker->toArray();
+            $item['is_inside'] = $openWorkerIds->has($worker->id);
+
+            return $item;
+        });
+
+        return ApiResponse::success(['domestic_workers' => $workers]);
     }
 
     public function store(Request $request): JsonResponse

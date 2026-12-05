@@ -11,6 +11,7 @@ use App\Modules\Billing\Models\MaintenanceInvoice;
 use App\Modules\Billing\Models\MaintenancePayment;
 use App\Modules\Billing\Models\PaymentTransaction;
 use App\Modules\Billing\Services\MaintenanceBillingService;
+use App\Modules\Integrations\Services\NotificationDispatcherService;
 use App\Modules\Platform\Models\Society;
 use App\Modules\Society\Models\FamilyMember;
 use App\Modules\Society\Models\Resident;
@@ -174,6 +175,14 @@ class BillingController extends Controller
         } catch (\InvalidArgumentException $e) {
             return ApiResponse::error($e->getMessage(), 422, 'NO_ACTIVE_CHARGE_HEADS');
         }
+
+        app(NotificationDispatcherService::class)->broadcastSociety(
+            $society,
+            'billing_invoice',
+            "Maintenance Bills Ready ({$validated['billing_month']})",
+            "Due date: {$validated['due_date']}. Check Maintenance Dues to view and pay.",
+            ['billing_month' => $validated['billing_month']],
+        );
 
         return ApiResponse::created($result, 'Monthly maintenance invoices generated.');
     }

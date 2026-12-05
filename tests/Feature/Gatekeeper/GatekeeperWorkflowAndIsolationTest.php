@@ -355,4 +355,90 @@ class GatekeeperWorkflowAndIsolationTest extends TestCase
         $this->actingAs($socA['admin'])->postJson("/api/v1/society/deliveries/{$delivBId}/collect", ['collected_by_name' => 'X'])->assertStatus(404);
         $this->actingAs($socA['admin'])->postJson("/api/v1/society/domestic-help/{$workerBId}/check-in")->assertStatus(404);
     }
+
+    public function test_visitor_delivery_and_notice_events_trigger_in_app_notifications(): void
+    {
+        $soc = $this->createOperationalSocietyWithAdmin('NTF1', 'admin@ntf1.in');
+        $bldg = Building::create([
+            'society_id' => $soc['society']->id,
+            'name' => 'Tower N',
+            'code' => 'TN',
+            'type' => 'tower',
+            'total_floors' => 2,
+            'is_active' => true,
+        ]);
+        $flat = Flat::create([
+            'society_id' => $soc['society']->id,
+            'building_id' => $bldg->id,
+            'flat_number' => 'TN-101',
+            'flat_type' => '2BHK',
+            'flat_status' => 'active',
+            'occupancy_status' => 'owner_occupied',
+            'ownership_type' => 'freehold',
+        ]);
+
+        $resCreate = $this->actingAs($soc['admin'])->postJson('/api/v1/society/residents', [
+            'flat_id' => $flat->id,
+            'resident_type' => 'owner',
+            'name' => 'Nisha Resident',
+            'mobile' => '9876548801',
+            'email' => 'nisha@ntf1.in',
+            'login_password' => 'Resident!123',
+        ])->assertCreated();
+        $residentUser = User::findOrFail($resCreate->json('data.user_id'));
+
+        $guard = User::findOrFail(
+            $this->actingAs($soc['admin'])->postJson('/api/v1/society/users', [
+                'name' => 'Guard N',
+                'email' => 'guard@ntf1.in',
+                'phone' => '9876548802',
+                'role_slug' => 'security_guard',
+            ])->assertCreated()->json('data.user_id')
+        );
+
+        // Guard logs walk-in visitor -> resident receives in-app notification
+        $entryId = $this->actingAs($guard)->postJson('/api/v1/society/visitors/check-in', [
+            'flat_id' => $flat->id,
+            'name' => 'Courier Guest',
+            'phone' => '9811112222',
+            'visitor_type' => 'guest',
+        ])->assertCreated()->json('data.id');
+
+        $this->actingAs($residentUser)->getJson('/api/v1/society/notifications')
+            ->assertOk()
+            ->assertJsonPath('data.unread_count', 1);
+
+        // Resident approves visitor -> guard receives decision notification
+        $this->actingAs($residentUser)->postJson("/api/v1/society/visitors/{$entryId}/approve")
+            ->assertOk();
+
+        $this->actingAs($guard)->getJson('/api/v1/society/notifications')
+            ->assertOk()
+            ->assertJsonPath('data.unread_count', 1);
+
+        // Guard logs delivery & collects without body (default collected_by_name)
+        $delivId = $this->actingAs($guard)->postJson('/api/v1/society/deliveries', [
+            'flat_id' => $flat->id,
+            'courier_company' => 'Amazon',
+            'delivery_agent_name' => 'Raju',
+            'package_type' => 'parcel',
+            'leave_at_gate' => true,
+        ])->assertCreated()->json('data.id');
+
+        $this->actingAs($guard)->postJson("/api/v1/society/deliveries/{$delivId}/collect")
+            ->assertOk()
+            ->assertJsonPath('data.status', 'collected_at_gate');
+
+        // Resident now has 2 unread notifications (visitor + delivery), marks all read
+        $this->actingAs($residentUser)->getJson('/api/v1/society/notifications')
+            ->assertOk()
+            ->assertJsonPath('data.unread_count', 2);
+
+        $this->actingAs($residentUser)->postJson('/api/v1/society/notifications/read-all')
+            ->assertOk();
+
+        $this->actingAs($residentUser)->getJson('/api/v1/society/notifications')
+            ->assertOk()
+            ->assertJsonPath('data.unread_count', 0);
+    }
 }

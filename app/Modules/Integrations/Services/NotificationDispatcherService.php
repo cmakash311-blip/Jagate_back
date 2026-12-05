@@ -5,10 +5,14 @@ namespace App\Modules\Integrations\Services;
 use App\Core\Services\AuditLogger;
 use App\Core\Support\IndianFormats;
 use App\Models\User;
-use App\Modules\Auth\Models\UserDevice;
 use App\Modules\Integrations\Models\NotificationDispatch;
 use App\Modules\Integrations\Models\SocietyIntegrationConfig;
+use App\Modules\Platform\Models\PlatformNotification;
 use App\Modules\Platform\Models\Society;
+use App\Modules\Platform\Models\UserSociety;
+use App\Modules\Society\Models\FamilyMember;
+use App\Modules\Society\Models\Resident;
+use App\Modules\Society\Models\UserDevice;
 use Illuminate\Support\Str;
 
 class NotificationDispatcherService
@@ -56,7 +60,8 @@ class NotificationDispatcherService
         if ($channel === 'fcm' && $recipientUser !== null && $recipient === 'user_devices') {
             $deviceCount = UserDevice::query()
                 ->where('user_id', $recipientUser->id)
-                ->whereNotNull('push_token')
+                ->where('is_active', true)
+                ->whereNotNull('fcm_token')
                 ->count();
             $resolvedTarget = $deviceCount.'_registered_devices';
             $maskedRecipient = $resolvedTarget;
@@ -84,6 +89,20 @@ class NotificationDispatcherService
             'sent_at' => now(),
         ]);
 
+        if ($recipientUser !== null) {
+            PlatformNotification::create([
+                'society_id' => $society->id,
+                'user_id' => $recipientUser->id,
+                'channel' => 'in_app',
+                'type' => $templateCode ?? $channel,
+                'title' => $title,
+                'body' => $body,
+                'status' => 'sent',
+                'sent_at' => now(),
+                'meta' => array_merge($metadata, ['channel' => $channel, 'dispatch_id' => $dispatch->id]),
+            ]);
+        }
+
         if ($config !== null) {
             $config->update(['last_tested_at' => now()]);
         }
@@ -101,5 +120,163 @@ class NotificationDispatcherService
         );
 
         return $dispatch;
+    }
+
+    /**
+     * Create an in-app notification for a specific society user and dispatch FCM if a device is registered.
+     *
+     * @param  array<string, mixed>  $meta
+     */
+    public function notifyUser(
+        Society $society,
+        User $user,
+        string $type,
+        string $title,
+        string $body,
+        array $meta = [],
+    ): void {
+        $hasDevice = UserDevice::query()
+            ->where('user_id', $user->id)
+            ->where('is_active', true)
+            ->whereNotNull('fcm_token')
+            ->exists();
+
+        if ($hasDevice) {
+            $this->dispatch(
+                society: $society,
+                channel: 'fcm',
+                recipient: 'user_devices',
+                title: $title,
+                body: $body,
+                recipientUser: $user,
+                templateCode: $type,
+                metadata: $meta,
+            );
+
+            return;
+        }
+
+        PlatformNotification::create([
+            'society_id' => $society->id,
+            'user_id' => $user->id,
+            'channel' => 'in_app',
+            'type' => $type,
+            'title' => $title,
+            'body' => $body,
+            'status' => 'sent',
+            'sent_at' => now(),
+            'meta' => $meta,
+        ]);
+    }
+
+    /**
+     * Notify all linked active residents and family members of a flat.
+     *
+     * @param  array<string, mixed>  $meta
+     */
+    public function notifyFlatResidents(
+        Society $society,
+        int $flatId,
+        string $type,
+        string $title,
+        string $body,
+        array $meta = [],
+    ): void {
+        $residents = Resident::query()
+            ->where('flat_id', $flatId)
+            ->where('account_status', 'active')
+            ->get(['user_id', 'mobile', 'email']);
+
+        $family = FamilyMember::query()
+            ->where('flat_id', $flatId)
+            ->where('is_active', true)
+            ->get(['user_id', 'mobile', 'email']);
+
+        $userIds = collect();
+        $phones = collect();
+        $emails = collect();
+
+        foreach ($residents->concat($family) as $person) {
+            if (! empty($person->user_id)) {
+                $userIds->push((int) $person->user_id);
+            }
+            if (! empty($person->mobile)) {
+                $phones->push($person->mobile);
+            }
+            if (! empty($person->email)) {
+                $emails->push(strtolower((string) $person->email));
+            }
+        }
+
+        $users = User::query()
+            ->where('is_active', true)
+            ->where(function ($q) use ($userIds, $phones, $emails): void {
+                $ids = $userIds->unique()->values()->all();
+                $ph = $phones->unique()->values()->all();
+                $em = $emails->unique()->values()->all();
+                $applied = false;
+
+                if ($ids !== []) {
+                    $q->whereIn('id', $ids);
+                    $applied = true;
+                }
+                if ($ph !== []) {
+                    $applied ? $q->orWhereIn('phone', $ph) : $q->whereIn('phone', $ph);
+                    $applied = true;
+                }
+                if ($em !== []) {
+                    $applied ? $q->orWhereIn('email', $em) : $q->whereIn('email', $em);
+                    $applied = true;
+                }
+                if (! $applied) {
+                    $q->whereRaw('1 = 0');
+                }
+            })
+            ->get();
+
+        foreach ($users as $user) {
+            $this->notifyUser($society, $user, $type, $title, $body, array_merge($meta, ['flat_id' => $flatId]));
+        }
+    }
+
+    /**
+     * Broadcast an in-app notification to everyone in a society.
+     *
+     * @param  array<string, mixed>  $meta
+     */
+    public function broadcastSociety(
+        Society $society,
+        string $type,
+        string $title,
+        string $body,
+        array $meta = [],
+    ): void {
+        $userIds = UserSociety::query()
+            ->where('society_id', $society->id)
+            ->where('status', 'active')
+            ->pluck('user_id')
+            ->unique()
+            ->values();
+
+        if ($userIds->isEmpty()) {
+            return;
+        }
+
+        $now = now();
+        $rows = $userIds->map(fn (int $uid) => [
+            'society_id' => $society->id,
+            'user_id' => $uid,
+            'channel' => 'in_app',
+            'type' => $type,
+            'title' => $title,
+            'body' => $body,
+            'status' => 'sent',
+            'sent_at' => $now,
+            'meta' => json_encode($meta),
+            'created_at' => $now,
+            'updated_at' => $now,
+        ])->all();
+
+        PlatformNotification::insert($rows);
     }
 }

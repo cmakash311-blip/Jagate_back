@@ -19,6 +19,7 @@ use App\Modules\Operations\Models\FacilityBooking;
 use App\Modules\Operations\Models\ParkingSlot;
 use App\Modules\Operations\Models\StaffAttendance;
 use App\Modules\Operations\Models\StaffMember;
+use App\Modules\Platform\Models\PlatformNotification;
 use App\Modules\Platform\Models\Society;
 use App\Modules\Platform\Models\UserSociety;
 use App\Modules\Society\Models\Building;
@@ -47,6 +48,12 @@ class SocietyDashboardController extends Controller
 
         $summary = $this->buildRoleScopedSummary($user, $society, $dashboardKey, $permissions);
 
+        $unreadNotifications = PlatformNotification::query()
+            ->where('society_id', $society->id)
+            ->where('user_id', $user->id)
+            ->whereNull('read_at')
+            ->count();
+
         return ApiResponse::success([
             'society' => [
                 'id' => $society->id,
@@ -61,6 +68,7 @@ class SocietyDashboardController extends Controller
                 'dashboard_key' => $dashboardKey,
             ],
             'permissions' => $permissions,
+            'unread_notifications_count' => $unreadNotifications,
             'summary' => $summary,
         ]);
     }

@@ -372,6 +372,64 @@ class MobileAuthAndRbacTest extends TestCase
                 'push_token' => 'fcm-sample-999',
             ])->assertOk()
             ->assertJsonPath('data.device.fcm_token', 'fcm-sample-999');
+
+        // Assign a guard and test walk-in visitor + delivery + notification inbox flow
+        $guardRes = $this->actingAs($fix['admin'])->postJson('/api/v1/society/users', [
+            'name' => 'Gate Guard',
+            'email' => 'guard@lnkt.in',
+            'phone' => '9876500199',
+            'role_slug' => 'security_guard',
+            'password' => 'GuardPass!123',
+        ])->assertCreated();
+        $guardUser = \App\Models\User::findOrFail($guardRes->json('data.user_id'));
+
+        $entryRes = $this->actingAs($guardUser)->postJson('/api/v1/society/visitors/check-in', [
+            'flat_id' => $flat->id,
+            'name' => 'Courier Guest',
+            'phone' => '9876599900',
+            'visitor_type' => 'guest',
+        ])->assertCreated();
+        $entryId = (int) $entryRes->json('data.id');
+
+        // Reset actingAs guard so Sanctum authenticates resident Bearer token cleanly
+        $this->app['auth']->forgetGuards();
+
+        // Resident sees unread visitor arrival notification via FCM-capable UserDevice dispatch
+        $notifList = $this->withHeader('Authorization', "Bearer {$token}")
+            ->getJson('/api/v1/society/notifications')
+            ->assertOk();
+        $this->assertGreaterThanOrEqual(1, $notifList->json('data.unread_count'));
+
+        // Resident approves visitor -> Guard gets notified
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson("/api/v1/society/visitors/{$entryId}/approve")
+            ->assertOk();
+
+        // Guard logs delivery & collects without requiring explicit collected_by_name
+        $delRes = $this->actingAs($guardUser)->postJson('/api/v1/society/deliveries', [
+            'flat_id' => $flat->id,
+            'courier_company' => 'Amazon',
+            'delivery_agent_name' => 'Ravi',
+            'package_type' => 'parcel',
+            'leave_at_gate' => true,
+        ])->assertCreated();
+        $deliveryId = (int) $delRes->json('data.id');
+
+        $this->actingAs($guardUser)->postJson("/api/v1/society/deliveries/{$deliveryId}/collect")
+            ->assertOk()
+            ->assertJsonPath('data.status', 'collected_at_gate');
+
+        $this->app['auth']->forgetGuards();
+
+        // Mark all notifications read for resident
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson('/api/v1/society/notifications/read-all')
+            ->assertOk();
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->getJson('/api/v1/society/notifications')
+            ->assertOk()
+            ->assertJsonPath('data.unread_count', 0);
     }
 }
 

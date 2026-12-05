@@ -25,6 +25,7 @@ use App\Modules\Society\Http\Controllers\ResidentController;
 use App\Modules\Society\Http\Controllers\SocietyAuthController;
 use App\Modules\Society\Http\Controllers\SocietyDashboardController;
 use App\Modules\Society\Http\Controllers\SocietyMemberController;
+use App\Modules\Society\Http\Controllers\SocietyNotificationController;
 use App\Modules\Society\Http\Controllers\SocietyProfileController;
 use App\Modules\Society\Http\Controllers\SocietyRoleController;
 use App\Modules\Society\Http\Controllers\TenantController;
@@ -44,8 +45,14 @@ Route::prefix('society')->group(function (): void {
 
     // Tenant-scoped + Granular RBAC protected routes (all 13 society roles)
     Route::middleware(['auth:sanctum', 'society.context'])->group(function (): void {
-        // Role-tailored Dashboard
+        // Role-tailored Dashboard & In-App Notifications
         Route::get('dashboard', [SocietyDashboardController::class, 'index'])
+            ->middleware('society.permission:society.dashboard.view');
+        Route::get('notifications', [SocietyNotificationController::class, 'index'])
+            ->middleware('society.permission:society.dashboard.view');
+        Route::post('notifications/{notification}/read', [SocietyNotificationController::class, 'markRead'])
+            ->middleware('society.permission:society.dashboard.view');
+        Route::post('notifications/read-all', [SocietyNotificationController::class, 'markAllRead'])
             ->middleware('society.permission:society.dashboard.view');
 
         // Society Profile & Settings

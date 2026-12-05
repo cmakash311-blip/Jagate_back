@@ -12,6 +12,7 @@ use App\Modules\Gatekeeper\Models\Visitor;
 use App\Modules\Gatekeeper\Models\VisitorApproval;
 use App\Modules\Gatekeeper\Models\VisitorEntry;
 use App\Modules\Gatekeeper\Models\VisitorPass;
+use App\Modules\Integrations\Services\NotificationDispatcherService;
 use App\Modules\Platform\Models\Society;
 use App\Modules\Platform\Services\SubscriptionLimitService;
 use App\Modules\Society\Models\FamilyMember;
@@ -169,8 +170,22 @@ class VisitorGateController extends Controller
             $request
         );
 
+        $entry->load(['visitor:id,name,phone,visitor_type', 'flat.building:id,name,code', 'gate:id,name,code']);
+
+        app(NotificationDispatcherService::class)->notifyFlatResidents(
+            $society,
+            (int) $entry->flat_id,
+            'visitor_arrival',
+            $entry->status === 'inside'
+                ? "Pre-approved visitor entered: {$entry->visitor?->name}"
+                : "Visitor waiting at gate: {$entry->visitor?->name}",
+            "Flat {$entry->flat?->flat_number} • {$entry->visitor_type} ("
+                .($entry->status === 'inside' ? 'Checked in via pass' : 'Tap to approve or reject in Visitors').')',
+            ['visitor_entry_id' => $entry->id, 'status' => $entry->status],
+        );
+
         return ApiResponse::created(
-            $entry->load(['visitor:id,name,phone,visitor_type', 'flat.building:id,name,code', 'gate:id,name,code']),
+            $entry,
             $entry->status === 'inside' ? 'Pre-approved visitor checked in.' : 'Visitor logged and awaiting resident approval.'
         );
     }
@@ -375,8 +390,23 @@ class VisitorGateController extends Controller
             }
         });
 
+        $freshEntry = $entry->fresh(['visitor', 'flat.building', 'approvals']);
+        if ($entry->guard_user_id) {
+            $guardUser = User::query()->find($entry->guard_user_id);
+            if ($guardUser !== null) {
+                app(NotificationDispatcherService::class)->notifyUser(
+                    $society,
+                    $guardUser,
+                    'visitor_decision',
+                    "Visitor {$decision}: {$freshEntry?->visitor?->name}",
+                    "Flat {$freshEntry?->flat?->flat_number} resident marked visitor as {$decision}.",
+                    ['visitor_entry_id' => $entry->id, 'decision' => $decision],
+                );
+            }
+        }
+
         return ApiResponse::success(
-            $entry->fresh(['visitor', 'flat.building', 'approvals']),
+            $freshEntry,
             "Visitor {$decision}."
         );
     }
