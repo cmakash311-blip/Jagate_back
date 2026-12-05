@@ -54,6 +54,12 @@ Route::prefix('society')->group(function (): void {
             ->middleware('society.permission:society.dashboard.view');
         Route::post('notifications/read-all', [SocietyNotificationController::class, 'markAllRead'])
             ->middleware('society.permission:society.dashboard.view');
+        Route::get('push/vapid-key', [SocietyNotificationController::class, 'vapidKey'])
+            ->middleware('society.permission:society.dashboard.view');
+        Route::post('push/subscribe', [SocietyNotificationController::class, 'subscribePush'])
+            ->middleware('society.permission:society.dashboard.view');
+        Route::post('push/unsubscribe', [SocietyNotificationController::class, 'unsubscribePush'])
+            ->middleware('society.permission:society.dashboard.view');
 
         // Society Profile & Settings
         Route::get('profile', [SocietyProfileController::class, 'show'])

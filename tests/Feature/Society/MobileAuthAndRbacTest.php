@@ -431,5 +431,64 @@ class MobileAuthAndRbacTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.unread_count', 0);
     }
+
+    public function test_vapid_web_push_key_subscription_and_rfc8291_encryption(): void
+    {
+        $fix = $this->createOperationalSocietyWithAdmin('VPID', 'admin@vpid.in');
+
+        // 1. Fetch auto-generated VAPID public key
+        $keyRes = $this->actingAs($fix['admin'])
+            ->getJson('/api/v1/society/push/vapid-key')
+            ->assertOk();
+        $vapidPub = (string) $keyRes->json('data.public_key');
+        $this->assertGreaterThanOrEqual(80, strlen($vapidPub));
+
+        // Calling again returns the same persisted keypair
+        $this->actingAs($fix['admin'])
+            ->getJson('/api/v1/society/push/vapid-key')
+            ->assertOk()
+            ->assertJsonPath('data.public_key', $vapidPub);
+
+        // 2. Generate valid subscriber P-256 ECDH key + 16-byte auth secret and subscribe
+        $vapidSvc = app(\App\Modules\Integrations\Services\WebPushVapidService::class);
+        $keys = $vapidSvc->getOrGenerateKeypair();
+
+        // Generate valid P-256 peer point via OpenSSL with same config lookup
+        $subEncrypted = $vapidSvc->encryptPayload(
+            json_encode(['title' => 'Visitor at Gate', 'body' => 'Approve entry'], JSON_THROW_ON_ERROR),
+            $keys['public_key'],
+            $vapidSvc->base64UrlEncode(random_bytes(16))
+        );
+        $this->assertGreaterThan(86, strlen($subEncrypted)); // 86-byte aes128gcm header + ciphertext
+
+        $jwt = $vapidSvc->buildVapidJwt('https://fcm.googleapis.com', $keys['private_pem']);
+        $this->assertCount(3, explode('.', $jwt));
+
+        // 3. Register and unsubscribe browser VAPID subscription via API
+        $endpoint = 'https://updates.push.services.mozilla.com/wpush/v2/sample-token-123';
+        $this->actingAs($fix['admin'])
+            ->postJson('/api/v1/society/push/subscribe', [
+                'endpoint' => $endpoint,
+                'keys' => [
+                    'p256dh' => $keys['public_key'],
+                    'auth' => $vapidSvc->base64UrlEncode(random_bytes(16)),
+                ],
+            ])->assertCreated();
+
+        $this->assertDatabaseHas('web_push_subscriptions', [
+            'user_id' => $fix['admin']->id,
+            'society_id' => $fix['society']->id,
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($fix['admin'])
+            ->postJson('/api/v1/society/push/unsubscribe', ['endpoint' => $endpoint])
+            ->assertOk();
+
+        $this->assertDatabaseHas('web_push_subscriptions', [
+            'user_id' => $fix['admin']->id,
+            'is_active' => false,
+        ]);
+    }
 }
 

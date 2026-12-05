@@ -152,19 +152,26 @@ class NotificationDispatcherService
                 templateCode: $type,
                 metadata: $meta,
             );
-
-            return;
+        } else {
+            PlatformNotification::create([
+                'society_id' => $society->id,
+                'user_id' => $user->id,
+                'channel' => 'in_app',
+                'type' => $type,
+                'title' => $title,
+                'body' => $body,
+                'status' => 'sent',
+                'sent_at' => now(),
+                'meta' => $meta,
+            ]);
         }
 
-        PlatformNotification::create([
-            'society_id' => $society->id,
-            'user_id' => $user->id,
-            'channel' => 'in_app',
-            'type' => $type,
+        // Also deliver via zero-FCM VAPID Web Push if the user has browser/PWA push subscriptions
+        app(WebPushVapidService::class)->sendToUser($user->id, [
             'title' => $title,
             'body' => $body,
-            'status' => 'sent',
-            'sent_at' => now(),
+            'type' => $type,
+            'society_id' => $society->id,
             'meta' => $meta,
         ]);
     }
@@ -278,5 +285,16 @@ class NotificationDispatcherService
         ])->all();
 
         PlatformNotification::insert($rows);
+
+        $vapid = app(WebPushVapidService::class);
+        foreach ($userIds as $uid) {
+            $vapid->sendToUser((int) $uid, [
+                'title' => $title,
+                'body' => $body,
+                'type' => $type,
+                'society_id' => $society->id,
+                'meta' => $meta,
+            ]);
+        }
     }
 }
