@@ -399,28 +399,6 @@ class BillingController extends Controller
      */
     private function resolveUserFlatIds(User $user): array
     {
-        $residentFlats = Resident::query()
-            ->where(function ($q) use ($user): void {
-                $q->where('user_id', $user->id);
-                if ($user->phone) {
-                    $q->orWhere('mobile', $user->phone);
-                }
-            })
-            ->where('account_status', 'active')
-            ->pluck('flat_id')
-            ->all();
-
-        $familyFlats = FamilyMember::query()
-            ->where(function ($q) use ($user): void {
-                $q->where('user_id', $user->id);
-                if ($user->phone) {
-                    $q->orWhere('mobile', $user->phone);
-                }
-            })
-            ->where('is_active', true)
-            ->pluck('flat_id')
-            ->all();
-
-        return array_values(array_unique(array_map('intval', array_merge($residentFlats, $familyFlats))));
+        return Resident::resolveActiveFlatIdsForUser($user);
     }
 }

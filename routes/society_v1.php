@@ -108,6 +108,8 @@ Route::prefix('society')->group(function (): void {
             ->middleware('society.permission:society.residents.verify');
         Route::post('residents/{resident}/status', [ResidentController::class, 'toggleStatus'])
             ->middleware('society.permission:society.residents.manage');
+        Route::post('residents/{resident}/create-login', [ResidentController::class, 'createLogin'])
+            ->middleware('society.permission:society.users.manage');
         Route::get('residents/{resident}/photo', [ResidentController::class, 'downloadPhoto'])
             ->middleware('society.permission:society.residents.view');
 

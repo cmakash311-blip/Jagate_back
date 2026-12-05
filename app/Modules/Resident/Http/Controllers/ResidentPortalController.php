@@ -454,12 +454,7 @@ class ResidentPortalController extends Controller
     private function resolveUserResidents(User $user)
     {
         return Resident::query()
-            ->where(function ($q) use ($user): void {
-                $q->where('user_id', $user->id);
-                if ($user->phone) {
-                    $q->orWhere('mobile', $user->phone);
-                }
-            })
+            ->whereMatchesUser($user)
             ->where('account_status', 'active')
             ->get();
     }
@@ -469,19 +464,6 @@ class ResidentPortalController extends Controller
      */
     private function resolveUserFlatIds(User $user): array
     {
-        $residentFlats = $this->resolveUserResidents($user)->pluck('flat_id')->all();
-
-        $familyFlats = FamilyMember::query()
-            ->where(function ($q) use ($user): void {
-                $q->where('user_id', $user->id);
-                if ($user->phone) {
-                    $q->orWhere('mobile', $user->phone);
-                }
-            })
-            ->where('is_active', true)
-            ->pluck('flat_id')
-            ->all();
-
-        return array_values(array_unique(array_map('intval', array_merge($residentFlats, $familyFlats))));
+        return Resident::resolveActiveFlatIdsForUser($user);
     }
 }

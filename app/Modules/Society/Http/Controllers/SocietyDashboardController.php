@@ -163,12 +163,7 @@ class SocietyDashboardController extends Controller
         // Resident / Tenant dashboard scoped strictly to user's own flat/resident profile
         $myResidents = Resident::query()
             ->with('flat.building:id,name,code')
-            ->where(function ($q) use ($user): void {
-                $q->where('user_id', $user->id);
-                if ($user->phone) {
-                    $q->orWhere('mobile', $user->phone);
-                }
-            })
+            ->whereMatchesUser($user)
             ->where('account_status', 'active')
             ->get();
 

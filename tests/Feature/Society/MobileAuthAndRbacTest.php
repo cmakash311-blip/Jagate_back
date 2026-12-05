@@ -304,5 +304,74 @@ class MobileAuthAndRbacTest extends TestCase
             'platform' => 'android',
         ])->assertOk();
     }
+
+    public function test_resident_create_login_and_email_fallback_link_mobile_flat(): void
+    {
+        $fix = $this->createOperationalSocietyWithAdmin('LNKT', 'admin@lnkt.in');
+        $bldg = Building::create([
+            'society_id' => $fix['society']->id,
+            'name' => 'Tower B',
+            'code' => 'TB',
+            'type' => 'tower',
+            'total_floors' => 3,
+            'is_active' => true,
+        ]);
+        $flat = Flat::create([
+            'society_id' => $fix['society']->id,
+            'building_id' => $bldg->id,
+            'flat_number' => 'TB-202',
+            'flat_type' => '2BHK',
+            'flat_status' => 'active',
+            'occupancy_status' => 'vacant',
+            'ownership_type' => 'freehold',
+        ]);
+
+        // 1. Register resident without password first
+        $resCreate = $this->actingAs($fix['admin'])->postJson('/api/v1/society/residents', [
+            'flat_id' => $flat->id,
+            'resident_type' => 'owner',
+            'name' => 'Kiran Patel',
+            'mobile' => '9876500112',
+            'email' => 'kiran@lnkt.in',
+        ])->assertCreated();
+
+        $residentId = (int) $resCreate->json('data.id');
+
+        // Simulate move-out & create-login reactivation + auto-link
+        $this->actingAs($fix['admin'])->postJson("/api/v1/society/residents/{$residentId}/status", [
+            'account_status' => 'moved_out',
+        ])->assertOk();
+
+        $this->actingAs($fix['admin'])->postJson("/api/v1/society/residents/{$residentId}/create-login", [
+            'email' => 'kiran@lnkt.in',
+            'mobile' => '9876500112',
+            'password' => 'KiranPass!123',
+        ])->assertOk()
+            ->assertJsonPath('data.account_status', 'active');
+
+        $this->app['auth']->forgetGuards();
+
+        $loginRes = $this->postJson('/api/v1/auth/login', [
+            'identifier' => 'kiran@lnkt.in',
+            'password' => 'KiranPass!123',
+            'platform' => 'android',
+        ])->assertOk();
+
+        $token = $loginRes->json('data.token');
+
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->getJson('/api/v1/society/dashboard')
+            ->assertOk()
+            ->assertJsonPath('data.summary.my_flats.0.flat_number', 'TB-202');
+
+        // Verify push_token alias works on device registration
+        $this->withHeader('Authorization', "Bearer {$token}")
+            ->postJson('/api/v1/auth/devices/register', [
+                'device_id' => 'pixel-test-1',
+                'platform' => 'android',
+                'push_token' => 'fcm-sample-999',
+            ])->assertOk()
+            ->assertJsonPath('data.device.fcm_token', 'fcm-sample-999');
+    }
 }
 

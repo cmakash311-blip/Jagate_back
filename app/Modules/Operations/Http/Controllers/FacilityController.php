@@ -134,17 +134,8 @@ class FacilityController extends Controller
         }
 
         $flatId = $validated['flat_id'] ?? null;
-        if (! $canManageAll && $flatId !== null) {
-            $ownsFlat = Resident::query()
-                ->where('flat_id', $flatId)
-                ->where('account_status', 'active')
-                ->where(function ($q) use ($user): void {
-                    $q->where('user_id', $user?->id);
-                    if ($user?->phone) {
-                        $q->orWhere('mobile', $user->phone);
-                    }
-                })
-                ->exists();
+        if (! $canManageAll && $flatId !== null && $user !== null) {
+            $ownsFlat = in_array((int) $flatId, Resident::resolveActiveFlatIdsForUser($user), true);
 
             if (! $ownsFlat) {
                 return ApiResponse::error('You can only book facilities for your own flat.', 403, 'FLAT_ACCESS_DENIED');

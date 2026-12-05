@@ -204,6 +204,20 @@ class ResidentController extends Controller
                 }
 
                 $linkedUserId = $loginUser->id;
+            } elseif ($normalizedEmail !== null || $normalizedMobile !== '') {
+                $matchedUser = User::query()
+                    ->where('user_type', 'society')
+                    ->where(function ($q) use ($normalizedEmail, $normalizedMobile): void {
+                        $q->where('phone', $normalizedMobile);
+                        if ($normalizedEmail !== null) {
+                            $q->orWhere('email', $normalizedEmail);
+                        }
+                    })
+                    ->first();
+
+                if ($matchedUser !== null && UserSociety::query()->where('user_id', $matchedUser->id)->where('society_id', $society->id)->where('status', 'active')->exists()) {
+                    $linkedUserId = $matchedUser->id;
+                }
             }
 
             $resident = Resident::create([
@@ -321,10 +335,106 @@ class ResidentController extends Controller
             'account_status' => $validated['account_status'],
             'move_out_date' => $validated['account_status'] === 'moved_out'
                 ? ($validated['move_out_date'] ?? now()->toDateString())
-                : $resident->move_out_date,
+                : ($validated['account_status'] === 'active' ? null : $resident->move_out_date),
         ]);
 
         return ApiResponse::success($resident->fresh(), 'Resident status updated.');
+    }
+
+    public function createLogin(Request $request, Resident $resident): JsonResponse
+    {
+        /** @var Society $society */
+        $society = $request->attributes->get('active_society');
+
+        $validated = $request->validate([
+            'email' => ['nullable', 'email', 'max:180'],
+            'mobile' => ['nullable', 'regex:'.IndianFormats::MOBILE_REGEX],
+            'password' => ['required', 'string', 'min:8', 'max:100'],
+        ]);
+
+        $email = isset($validated['email']) ? strtolower(trim($validated['email'])) : ($resident->email ? strtolower(trim($resident->email)) : null);
+        $mobile = isset($validated['mobile']) ? IndianFormats::normalizeMobile($validated['mobile']) : $resident->mobile;
+
+        if (empty($email)) {
+            return ApiResponse::error('Email is required to create mobile app login credentials.', 422, 'EMAIL_REQUIRED_FOR_LOGIN');
+        }
+
+        $emailUser = User::query()->where('email', $email)->first();
+        $phoneUser = User::query()->where('phone', $mobile)->first();
+
+        if ($emailUser !== null && $phoneUser !== null && $emailUser->id !== $phoneUser->id) {
+            return ApiResponse::error('The email and mobile belong to two different existing accounts.', 422, 'CONFLICTING_USER_IDENTITY');
+        }
+        if ($phoneUser !== null && $phoneUser->email !== $email) {
+            return ApiResponse::error('This mobile number is already registered to another user login. Enter a unique mobile number.', 422, 'PHONE_ALREADY_REGISTERED');
+        }
+        if ($emailUser !== null && $emailUser->phone !== $mobile) {
+            return ApiResponse::error('This email is already registered to another user login with a different mobile.', 422, 'EMAIL_ALREADY_REGISTERED');
+        }
+
+        $existingUser = $emailUser ?? $phoneUser;
+        if ($existingUser !== null && $existingUser->user_type === 'platform') {
+            return ApiResponse::error('Platform admin accounts cannot be linked to a society resident.', 422, 'PLATFORM_USER_FORBIDDEN');
+        }
+
+        $alreadyMember = $existingUser !== null && UserSociety::query()
+            ->where('user_id', $existingUser->id)
+            ->where('society_id', $society->id)
+            ->exists();
+
+        if (! $alreadyMember) {
+            $currentMembersCount = UserSociety::query()
+                ->where('society_id', $society->id)
+                ->where('status', 'active')
+                ->count();
+            if (! $this->limitService->canAddUsers($society, $currentMembersCount, 1)) {
+                return ApiResponse::error('User limit reached for your current subscription plan.', 422, 'PLAN_USER_LIMIT_EXCEEDED');
+            }
+        }
+
+        $updatedResident = DB::transaction(function () use ($existingUser, $resident, $society, $email, $mobile, $validated, $request): Resident {
+            $user = $existingUser;
+            if ($user === null) {
+                $user = User::create([
+                    'name' => $resident->name,
+                    'email' => $email,
+                    'phone' => $mobile,
+                    'password' => Hash::make($validated['password']),
+                    'user_type' => 'society',
+                    'is_active' => true,
+                    'otp_enabled' => false,
+                ]);
+            } else {
+                $user->update(['password' => Hash::make($validated['password'])]);
+            }
+
+            if (! UserSociety::query()->where('user_id', $user->id)->where('society_id', $society->id)->exists()) {
+                $roleSlug = $resident->resident_type === 'tenant' ? 'tenant' : 'resident';
+                $role = Role::query()->where('scope', 'society')->whereNull('society_id')->where('slug', $roleSlug)->firstOrFail();
+                $hasPrimary = UserSociety::query()->where('user_id', $user->id)->where('is_primary', true)->exists();
+
+                UserSociety::create([
+                    'user_id' => $user->id,
+                    'society_id' => $society->id,
+                    'role_id' => $role->id,
+                    'is_primary' => ! $hasPrimary,
+                    'status' => 'active',
+                    'assigned_by' => $request->user()?->id,
+                ]);
+            }
+
+            $resident->update([
+                'user_id' => $user->id,
+                'email' => $email,
+                'mobile' => $mobile,
+                'account_status' => 'active',
+                'move_out_date' => null,
+            ]);
+
+            return $resident->fresh('flat.building');
+        });
+
+        return ApiResponse::success($updatedResident, 'Mobile app login created and linked to resident flat.');
     }
 
     public function downloadPhoto(Resident $resident): StreamedResponse

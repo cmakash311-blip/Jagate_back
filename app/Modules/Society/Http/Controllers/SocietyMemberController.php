@@ -11,6 +11,7 @@ use App\Modules\Platform\Models\Role;
 use App\Modules\Platform\Models\Society;
 use App\Modules\Platform\Models\UserSociety;
 use App\Modules\Platform\Services\SubscriptionLimitService;
+use App\Modules\Society\Models\Resident;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -185,6 +186,8 @@ class SocietyMemberController extends Controller
                     'assigned_by' => $request->user()?->id,
                 ]);
 
+                $this->linkMatchingResidents($society->id, $user->id, $normalizedEmail, $normalizedPhone);
+
                 return $existingForSociety;
             }
 
@@ -193,7 +196,7 @@ class SocietyMemberController extends Controller
                 ->where('is_primary', true)
                 ->exists();
 
-            return UserSociety::create([
+            $membership = UserSociety::create([
                 'user_id' => $user->id,
                 'society_id' => $society->id,
                 'role_id' => $role->id,
@@ -201,6 +204,10 @@ class SocietyMemberController extends Controller
                 'status' => 'active',
                 'assigned_by' => $request->user()?->id,
             ]);
+
+            $this->linkMatchingResidents($society->id, $user->id, $normalizedEmail, $normalizedPhone);
+
+            return $membership;
         });
 
         $this->auditLogger->log(
@@ -288,6 +295,17 @@ class SocietyMemberController extends Controller
             $membership->fresh(['user:id,name,email,phone,is_active', 'role:id,name,slug']),
             'Society member updated.'
         );
+    }
+
+    private function linkMatchingResidents(int $societyId, int $userId, string $email, string $phone): void
+    {
+        Resident::query()
+            ->where('society_id', $societyId)
+            ->whereNull('user_id')
+            ->where(function ($q) use ($email, $phone): void {
+                $q->where('email', $email)->orWhere('mobile', $phone);
+            })
+            ->update(['user_id' => $userId]);
     }
 }
 

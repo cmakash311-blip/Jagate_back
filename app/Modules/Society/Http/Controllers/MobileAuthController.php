@@ -53,6 +53,7 @@ class MobileAuthController extends Controller
             'device_name' => ['nullable', 'string', 'max:120'],
             'platform' => ['nullable', Rule::in(['android', 'ios', 'web'])],
             'fcm_token' => ['nullable', 'string', 'max:512'],
+            'push_token' => ['nullable', 'string', 'max:512'],
             'app_version' => ['nullable', 'string', 'max:32'],
         ]);
 
@@ -125,6 +126,7 @@ class MobileAuthController extends Controller
             'device_name' => ['nullable', 'string', 'max:120'],
             'platform' => ['nullable', Rule::in(['android', 'ios', 'web'])],
             'fcm_token' => ['nullable', 'string', 'max:512'],
+            'push_token' => ['nullable', 'string', 'max:512'],
             'app_version' => ['nullable', 'string', 'max:32'],
         ]);
 
@@ -242,6 +244,7 @@ class MobileAuthController extends Controller
             'platform' => ['required', Rule::in(['android', 'ios', 'web'])],
             'device_name' => ['nullable', 'string', 'max:120'],
             'fcm_token' => ['nullable', 'string', 'max:512'],
+            'push_token' => ['nullable', 'string', 'max:512'],
             'app_version' => ['nullable', 'string', 'max:32'],
             'society_id' => ['nullable', 'integer'],
         ]);
@@ -264,7 +267,7 @@ class MobileAuthController extends Controller
                 'society_id' => $societyId,
                 'platform' => $validated['platform'],
                 'device_name' => $validated['device_name'] ?? null,
-                'fcm_token' => $validated['fcm_token'] ?? null,
+                'fcm_token' => $validated['fcm_token'] ?? $validated['push_token'] ?? null,
                 'app_version' => $validated['app_version'] ?? null,
                 'last_active_at' => now(),
                 'is_active' => true,

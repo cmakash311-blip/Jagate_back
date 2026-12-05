@@ -472,28 +472,6 @@ class VisitorGateController extends Controller
      */
     private function resolveUserFlatIds(User $user): array
     {
-        $residentFlatIds = Resident::query()
-            ->where(function ($q) use ($user): void {
-                $q->where('user_id', $user->id);
-                if ($user->phone) {
-                    $q->orWhere('mobile', $user->phone);
-                }
-            })
-            ->where('account_status', 'active')
-            ->pluck('flat_id')
-            ->all();
-
-        $familyFlatIds = FamilyMember::query()
-            ->where(function ($q) use ($user): void {
-                $q->where('user_id', $user->id);
-                if ($user->phone) {
-                    $q->orWhere('mobile', $user->phone);
-                }
-            })
-            ->where('is_active', true)
-            ->pluck('flat_id')
-            ->all();
-
-        return array_values(array_unique(array_map('intval', array_merge($residentFlatIds, $familyFlatIds))));
+        return Resident::resolveActiveFlatIdsForUser($user);
     }
 }

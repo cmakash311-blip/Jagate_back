@@ -193,12 +193,7 @@ class CommunicationController extends Controller
 
         if ($poll->eligible_voters === 'owners_only') {
             $isOwner = Resident::query()
-                ->where(function ($q) use ($user): void {
-                    $q->where('user_id', $user->id);
-                    if ($user->phone) {
-                        $q->orWhere('mobile', $user->phone);
-                    }
-                })
+                ->whereMatchesUser($user)
                 ->whereIn('resident_type', ['owner', 'co_owner'])
                 ->where('account_status', 'active')
                 ->exists();
