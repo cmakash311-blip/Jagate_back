@@ -214,5 +214,95 @@ class MobileAuthAndRbacTest extends TestCase
         ])->assertStatus(422)
             ->assertJsonPath('code', 'PLAN_USER_LIMIT_EXCEEDED');
     }
+
+    public function test_assigning_user_rejects_conflicting_phone_and_protects_primary_admin(): void
+    {
+        $fix = $this->createOperationalSocietyWithAdmin('PROT', 'admin@prot.in');
+
+        // Reusing Primary Admin's phone with a different email must return 422 and never demote primary admin
+        $this->actingAs($fix['admin'])->postJson('/api/v1/society/users', [
+            'name' => 'Yankit Resident',
+            'email' => 'yankit@prot.in',
+            'phone' => $fix['admin']->phone,
+            'role_slug' => 'resident',
+            'password' => 'ResidentPass!123',
+        ])->assertStatus(422)
+            ->assertJsonPath('code', 'PHONE_ALREADY_REGISTERED');
+
+        // Attempting to change Primary Admin's role via /society/users must be rejected
+        $this->actingAs($fix['admin'])->postJson('/api/v1/society/users', [
+            'name' => $fix['admin']->name,
+            'email' => $fix['admin']->email,
+            'phone' => $fix['admin']->phone,
+            'role_slug' => 'resident',
+        ])->assertStatus(422)
+            ->assertJsonPath('code', 'PRIMARY_ADMIN_IMMUTABLE');
+
+        $this->assertTrue($fix['admin']->fresh()->hasSocietyPermission($fix['society']->id, 'society.users.manage'));
+    }
+
+    public function test_registering_resident_with_login_password_enables_mobile_login_and_password_reset(): void
+    {
+        $fix = $this->createOperationalSocietyWithAdmin('RESL', 'admin@resl.in');
+        $bldg = Building::create([
+            'society_id' => $fix['society']->id,
+            'name' => 'Wing A',
+            'code' => 'WA',
+            'type' => 'wing',
+            'total_floors' => 3,
+            'is_active' => true,
+        ]);
+        $flat = Flat::create([
+            'society_id' => $fix['society']->id,
+            'building_id' => $bldg->id,
+            'flat_number' => 'WA-101',
+            'flat_type' => '2BHK',
+            'flat_status' => 'active',
+            'occupancy_status' => 'vacant',
+            'ownership_type' => 'freehold',
+        ]);
+
+        // Register resident + create mobile app login password in a single request
+        $resCreate = $this->actingAs($fix['admin'])->postJson('/api/v1/society/residents', [
+            'flat_id' => $flat->id,
+            'resident_type' => 'owner',
+            'name' => 'Yankit Patel',
+            'mobile' => '9876540011',
+            'email' => 'yankit@resl.in',
+            'login_password' => 'MobilePass!123',
+        ])->assertCreated();
+
+        $userId = $resCreate->json('data.user_id');
+        $this->assertNotNull($userId);
+
+        $this->app['auth']->forgetGuards();
+
+        // Resident logs in on mobile using Password mode
+        $this->postJson('/api/v1/auth/login', [
+            'identifier' => '+919876540011',
+            'password' => 'MobilePass!123',
+            'platform' => 'android',
+        ])->assertOk()
+            ->assertJsonPath('data.user.societies.0.role_slug', 'resident')
+            ->assertJsonPath('data.user.societies.0.dashboard_key', 'resident');
+
+        // Admin resets member password via PATCH /society/users/{membershipId}
+        $membershipId = \App\Modules\Platform\Models\UserSociety::query()
+            ->where('user_id', $userId)
+            ->where('society_id', $fix['society']->id)
+            ->value('id');
+
+        $this->actingAs($fix['admin'])->patchJson("/api/v1/society/users/{$membershipId}", [
+            'password' => 'NewMobilePass!456',
+        ])->assertOk();
+
+        $this->app['auth']->forgetGuards();
+
+        $this->postJson('/api/v1/auth/login', [
+            'identifier' => 'yankit@resl.in',
+            'password' => 'NewMobilePass!456',
+            'platform' => 'android',
+        ])->assertOk();
+    }
 }
 

@@ -83,16 +83,52 @@ class SocietyMemberController extends Controller
         $normalizedPhone = IndianFormats::normalizeMobile($validated['phone']);
         $normalizedEmail = strtolower(trim($validated['email']));
 
-        $existingUser = User::query()
-            ->where('email', $normalizedEmail)
-            ->orWhere('phone', $normalizedPhone)
-            ->first();
+        $emailUser = User::query()->where('email', $normalizedEmail)->first();
+        $phoneUser = User::query()->where('phone', $normalizedPhone)->first();
+
+        if ($emailUser !== null && $phoneUser !== null && $emailUser->id !== $phoneUser->id) {
+            return ApiResponse::error(
+                'The email and mobile number belong to two different existing accounts.',
+                422,
+                'CONFLICTING_USER_IDENTITY'
+            );
+        }
+
+        if ($phoneUser !== null && $phoneUser->email !== $normalizedEmail) {
+            return ApiResponse::error(
+                'This mobile number is already registered to another user. Please enter a unique mobile number.',
+                422,
+                'PHONE_ALREADY_REGISTERED'
+            );
+        }
+
+        if ($emailUser !== null && $emailUser->phone !== $normalizedPhone) {
+            return ApiResponse::error(
+                'This email is already registered to another user with a different mobile number.',
+                422,
+                'EMAIL_ALREADY_REGISTERED'
+            );
+        }
+
+        $existingUser = $emailUser ?? $phoneUser;
 
         if ($existingUser !== null && $existingUser->user_type === 'platform') {
             return ApiResponse::error(
                 'Platform admin accounts cannot be assigned as society members.',
                 422,
                 'PLATFORM_USER_FORBIDDEN'
+            );
+        }
+
+        if (
+            $existingUser !== null
+            && ($society->primary_admin_user_id === $existingUser->id || $request->user()?->id === $existingUser->id)
+            && $role->slug !== 'society_admin'
+        ) {
+            return ApiResponse::error(
+                'Cannot downgrade the active or Primary Society Admin role here. Use the Platform portal to change Primary Admin.',
+                422,
+                'PRIMARY_ADMIN_IMMUTABLE'
             );
         }
 
@@ -127,6 +163,13 @@ class SocietyMemberController extends Controller
                     'user_type' => 'society',
                     'is_active' => true,
                     'otp_enabled' => (bool) ($validated['otp_enabled'] ?? false),
+                ]);
+            } elseif (! empty($validated['password'])) {
+                $user->update([
+                    'password' => Hash::make($validated['password']),
+                    'otp_enabled' => array_key_exists('otp_enabled', $validated)
+                        ? (bool) $validated['otp_enabled']
+                        : $user->otp_enabled,
                 ]);
             }
 
@@ -192,7 +235,17 @@ class SocietyMemberController extends Controller
             'role_slug' => ['sometimes', 'string', 'max:80'],
             'status' => ['sometimes', Rule::in(['active', 'inactive'])],
             'is_primary' => ['sometimes', 'boolean'],
+            'password' => ['nullable', 'string', 'min:8', 'max:100'],
         ]);
+
+        if ($society->primary_admin_user_id === $membership->user_id || $request->user()?->id === $membership->user_id) {
+            if (isset($validated['role_slug']) && $validated['role_slug'] !== 'society_admin') {
+                return ApiResponse::error('Cannot downgrade your own or the Primary Society Admin role.', 422, 'PRIMARY_ADMIN_IMMUTABLE');
+            }
+            if (isset($validated['status']) && $validated['status'] !== 'active') {
+                return ApiResponse::error('Cannot deactivate your own or the Primary Society Admin account.', 422, 'PRIMARY_ADMIN_IMMUTABLE');
+            }
+        }
 
         if (isset($validated['role_slug'])) {
             $role = Role::query()
@@ -214,6 +267,10 @@ class SocietyMemberController extends Controller
         }
 
         $membership->save();
+
+        if (! empty($validated['password']) && $membership->user !== null) {
+            $membership->user->update(['password' => Hash::make($validated['password'])]);
+        }
 
         $this->auditLogger->log(
             'society_member.updated',

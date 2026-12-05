@@ -397,18 +397,24 @@ class SocietyManagementController extends Controller
 
         $role = Role::query()->where('scope', 'society')->where('slug', 'society_admin')->firstOrFail();
 
-        UserSociety::query()->updateOrCreate(
+        $membership = UserSociety::query()->updateOrCreate(
             [
                 'user_id' => $user->id,
                 'society_id' => $society->id,
-                'role_id' => $role->id,
             ],
             [
+                'role_id' => $role->id,
                 'is_primary' => true,
                 'status' => 'active',
                 'assigned_by' => $actor?->id,
             ]
         );
+
+        UserSociety::query()
+            ->where('user_id', $user->id)
+            ->where('society_id', $society->id)
+            ->where('id', '!=', $membership->id)
+            ->delete();
 
         $society->update(['primary_admin_user_id' => $user->id]);
 

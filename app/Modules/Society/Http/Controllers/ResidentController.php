@@ -7,7 +7,10 @@ use App\Core\Services\FileStorageService;
 use App\Core\Support\ApiResponse;
 use App\Core\Support\IndianFormats;
 use App\Http\Controllers\Controller;
+use App\Models\User;
+use App\Modules\Platform\Models\Role;
 use App\Modules\Platform\Models\Society;
+use App\Modules\Platform\Models\UserSociety;
 use App\Modules\Platform\Services\SubscriptionLimitService;
 use App\Modules\Society\Models\Flat;
 use App\Modules\Society\Models\FlatHistory;
@@ -15,6 +18,7 @@ use App\Modules\Society\Models\Resident;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -73,8 +77,73 @@ class ResidentController extends Controller
             'relationship_with_flat' => ['nullable', 'string', 'max:40'],
             'move_in_date' => ['nullable', 'date'],
             'is_primary_contact' => ['boolean'],
+            'login_password' => ['nullable', 'string', 'min:8', 'max:100'],
             'photo' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
         ]);
+
+        $normalizedMobile = IndianFormats::normalizeMobile($validated['mobile']);
+        $normalizedEmail = isset($validated['email']) ? strtolower(trim($validated['email'])) : null;
+        $loginPassword = $validated['login_password'] ?? null;
+        $existingLoginUser = null;
+
+        if (! empty($loginPassword)) {
+            if (empty($normalizedEmail)) {
+                return ApiResponse::error(
+                    'Email is required when setting a Mobile App login password.',
+                    422,
+                    'EMAIL_REQUIRED_FOR_LOGIN'
+                );
+            }
+
+            $emailUser = User::query()->where('email', $normalizedEmail)->first();
+            $phoneUser = User::query()->where('phone', $normalizedMobile)->first();
+
+            if ($emailUser !== null && $phoneUser !== null && $emailUser->id !== $phoneUser->id) {
+                return ApiResponse::error(
+                    'The email and mobile belong to two different existing login accounts.',
+                    422,
+                    'CONFLICTING_USER_IDENTITY'
+                );
+            }
+            if ($phoneUser !== null && $phoneUser->email !== $normalizedEmail) {
+                return ApiResponse::error(
+                    'This mobile number is already registered to another user login. Use a unique mobile number.',
+                    422,
+                    'PHONE_ALREADY_REGISTERED'
+                );
+            }
+            if ($emailUser !== null && $emailUser->phone !== $normalizedMobile) {
+                return ApiResponse::error(
+                    'This email is already registered to another user login with a different mobile.',
+                    422,
+                    'EMAIL_ALREADY_REGISTERED'
+                );
+            }
+
+            $existingLoginUser = $emailUser ?? $phoneUser;
+            if ($existingLoginUser !== null && $existingLoginUser->user_type === 'platform') {
+                return ApiResponse::error(
+                    'Platform admin accounts cannot be linked to a society resident.',
+                    422,
+                    'PLATFORM_USER_FORBIDDEN'
+                );
+            }
+
+            $alreadyMember = $existingLoginUser !== null && UserSociety::query()
+                ->where('user_id', $existingLoginUser->id)
+                ->where('society_id', $society->id)
+                ->exists();
+
+            if (! $alreadyMember) {
+                $currentMembersCount = UserSociety::query()
+                    ->where('society_id', $society->id)
+                    ->where('status', 'active')
+                    ->count();
+                if (! $this->limitService->canAddUsers($society, $currentMembersCount, 1)) {
+                    return ApiResponse::error('User limit reached for your current subscription plan.', 422, 'PLAN_USER_LIMIT_EXCEEDED');
+                }
+            }
+        }
 
         $photoPath = null;
         if ($request->hasFile('photo')) {
@@ -89,15 +158,62 @@ class ResidentController extends Controller
             }
         }
 
-        $resident = DB::transaction(function () use ($validated, $photoPath, $request, $society): Resident {
+        $resident = DB::transaction(function () use ($validated, $photoPath, $request, $society, $normalizedMobile, $normalizedEmail, $loginPassword, $existingLoginUser): Resident {
+            $linkedUserId = null;
+            if (! empty($loginPassword) && $normalizedEmail !== null) {
+                $loginUser = $existingLoginUser;
+                if ($loginUser === null) {
+                    $loginUser = User::create([
+                        'name' => $validated['name'],
+                        'email' => $normalizedEmail,
+                        'phone' => $normalizedMobile,
+                        'password' => Hash::make($loginPassword),
+                        'user_type' => 'society',
+                        'is_active' => true,
+                        'otp_enabled' => false,
+                    ]);
+                } else {
+                    $loginUser->update(['password' => Hash::make($loginPassword)]);
+                }
+
+                $alreadyInSociety = UserSociety::query()
+                    ->where('user_id', $loginUser->id)
+                    ->where('society_id', $society->id)
+                    ->first();
+
+                if ($alreadyInSociety === null) {
+                    $residentRole = Role::query()
+                        ->where('scope', 'society')
+                        ->whereNull('society_id')
+                        ->where('slug', 'resident')
+                        ->firstOrFail();
+
+                    $hasPrimary = UserSociety::query()
+                        ->where('user_id', $loginUser->id)
+                        ->where('is_primary', true)
+                        ->exists();
+
+                    UserSociety::create([
+                        'user_id' => $loginUser->id,
+                        'society_id' => $society->id,
+                        'role_id' => $residentRole->id,
+                        'is_primary' => ! $hasPrimary,
+                        'status' => 'active',
+                        'assigned_by' => $request->user()?->id,
+                    ]);
+                }
+
+                $linkedUserId = $loginUser->id;
+            }
 
             $resident = Resident::create([
                 'society_id' => $society->id,
+                'user_id' => $linkedUserId,
                 'flat_id' => $validated['flat_id'],
                 'resident_type' => $validated['resident_type'],
                 'name' => $validated['name'],
-                'mobile' => IndianFormats::normalizeMobile($validated['mobile']),
-                'email' => isset($validated['email']) ? strtolower($validated['email']) : null,
+                'mobile' => $normalizedMobile,
+                'email' => $normalizedEmail,
                 'photo_path' => $photoPath,
                 'emergency_contact_name' => $validated['emergency_contact_name'] ?? null,
                 'emergency_contact_phone' => isset($validated['emergency_contact_phone'])
