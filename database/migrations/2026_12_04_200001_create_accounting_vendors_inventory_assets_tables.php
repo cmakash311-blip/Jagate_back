@@ -8,7 +8,8 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('accounting_accounts', function (Blueprint $table): void {
+        if (! Schema::hasTable('accounting_accounts')) {
+            Schema::create('accounting_accounts', function (Blueprint $table): void {
             $table->id();
             $table->foreignId('society_id')->constrained('societies')->cascadeOnDelete();
             $table->string('code', 20);
@@ -22,9 +23,11 @@ return new class extends Migration
 
             $table->unique(['society_id', 'code']);
             $table->index(['society_id', 'account_type']);
-        });
+            });
+        }
 
-        Schema::create('journal_entries', function (Blueprint $table): void {
+        if (! Schema::hasTable('journal_entries')) {
+            Schema::create('journal_entries', function (Blueprint $table): void {
             $table->id();
             $table->foreignId('society_id')->constrained('societies')->cascadeOnDelete();
             $table->string('voucher_number', 40);
@@ -42,9 +45,11 @@ return new class extends Migration
 
             $table->unique(['society_id', 'voucher_number']);
             $table->index(['society_id', 'entry_date', 'status']);
-        });
+            });
+        }
 
-        Schema::create('journal_entry_lines', function (Blueprint $table): void {
+        if (! Schema::hasTable('journal_entry_lines')) {
+            Schema::create('journal_entry_lines', function (Blueprint $table): void {
             $table->id();
             $table->foreignId('society_id')->constrained('societies')->cascadeOnDelete();
             $table->foreignId('journal_entry_id')->constrained('journal_entries')->cascadeOnDelete();
@@ -55,9 +60,11 @@ return new class extends Migration
             $table->timestamps();
 
             $table->index(['society_id', 'account_id']);
-        });
+            });
+        }
 
-        Schema::create('vendors', function (Blueprint $table): void {
+        if (! Schema::hasTable('vendors')) {
+            Schema::create('vendors', function (Blueprint $table): void {
             $table->id();
             $table->foreignId('society_id')->constrained('societies')->cascadeOnDelete();
             $table->string('vendor_code', 30);
@@ -76,9 +83,11 @@ return new class extends Migration
             $table->softDeletes();
 
             $table->unique(['society_id', 'vendor_code']);
-        });
+            });
+        }
 
-        Schema::create('society_expenses', function (Blueprint $table): void {
+        if (! Schema::hasTable('society_expenses')) {
+            Schema::create('society_expenses', function (Blueprint $table): void {
             $table->id();
             $table->foreignId('society_id')->constrained('societies')->cascadeOnDelete();
             $table->foreignId('vendor_id')->nullable()->constrained('vendors')->nullOnDelete();
@@ -101,9 +110,11 @@ return new class extends Migration
 
             $table->unique(['society_id', 'expense_number']);
             $table->index(['society_id', 'status']);
-        });
+            });
+        }
 
-        Schema::create('purchase_orders', function (Blueprint $table): void {
+        if (! Schema::hasTable('purchase_orders')) {
+            Schema::create('purchase_orders', function (Blueprint $table): void {
             $table->id();
             $table->foreignId('society_id')->constrained('societies')->cascadeOnDelete();
             $table->foreignId('vendor_id')->constrained('vendors')->cascadeOnDelete();
@@ -120,9 +131,11 @@ return new class extends Migration
             $table->timestamps();
 
             $table->unique(['society_id', 'po_number']);
-        });
+            });
+        }
 
-        Schema::create('inventory_items', function (Blueprint $table): void {
+        if (! Schema::hasTable('inventory_items')) {
+            Schema::create('inventory_items', function (Blueprint $table): void {
             $table->id();
             $table->foreignId('society_id')->constrained('societies')->cascadeOnDelete();
             $table->string('sku', 40);
@@ -137,9 +150,11 @@ return new class extends Migration
             $table->softDeletes();
 
             $table->unique(['society_id', 'sku']);
-        });
+            });
+        }
 
-        Schema::create('stock_transactions', function (Blueprint $table): void {
+        if (! Schema::hasTable('stock_transactions')) {
+            Schema::create('stock_transactions', function (Blueprint $table): void {
             $table->id();
             $table->foreignId('society_id')->constrained('societies')->cascadeOnDelete();
             $table->foreignId('inventory_item_id')->constrained('inventory_items')->cascadeOnDelete();
@@ -152,9 +167,11 @@ return new class extends Migration
             $table->timestamps();
 
             $table->index(['society_id', 'inventory_item_id']);
-        });
+            });
+        }
 
-        Schema::create('assets', function (Blueprint $table): void {
+        if (! Schema::hasTable('assets')) {
+            Schema::create('assets', function (Blueprint $table): void {
             $table->id();
             $table->foreignId('society_id')->constrained('societies')->cascadeOnDelete();
             $table->foreignId('vendor_id')->nullable()->constrained('vendors')->nullOnDelete();
@@ -174,7 +191,8 @@ return new class extends Migration
             $table->softDeletes();
 
             $table->unique(['society_id', 'asset_code']);
-        });
+            });
+        }
     }
 
     public function down(): void

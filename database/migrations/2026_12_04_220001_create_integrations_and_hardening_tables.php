@@ -8,7 +8,8 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('notification_dispatches', function (Blueprint $table): void {
+        if (! Schema::hasTable('notification_dispatches')) {
+            Schema::create('notification_dispatches', function (Blueprint $table): void {
             $table->id();
             $table->foreignId('society_id')->constrained('societies')->cascadeOnDelete();
             $table->foreignId('recipient_user_id')->nullable()->constrained('users')->nullOnDelete();
@@ -27,9 +28,11 @@ return new class extends Migration
             $table->timestamps();
 
             $table->index(['society_id', 'channel', 'status']);
-        });
+            });
+        }
 
-        Schema::create('society_integration_configs', function (Blueprint $table): void {
+        if (! Schema::hasTable('society_integration_configs')) {
+            Schema::create('society_integration_configs', function (Blueprint $table): void {
             $table->id();
             $table->foreignId('society_id')->constrained('societies')->cascadeOnDelete();
             $table->string('channel', 30); // fcm | whatsapp | sms | email | payment_gateway | gate_hardware
@@ -41,9 +44,11 @@ return new class extends Migration
             $table->timestamps();
 
             $table->unique(['society_id', 'channel']);
-        });
+            });
+        }
 
-        Schema::create('gate_hardware_devices', function (Blueprint $table): void {
+        if (! Schema::hasTable('gate_hardware_devices')) {
+            Schema::create('gate_hardware_devices', function (Blueprint $table): void {
             $table->id();
             $table->foreignId('society_id')->constrained('societies')->cascadeOnDelete();
             $table->foreignId('gate_id')->nullable()->constrained('gates')->nullOnDelete();
@@ -58,7 +63,8 @@ return new class extends Migration
             $table->timestamps();
 
             $table->unique(['society_id', 'device_code']);
-        });
+            });
+        }
     }
 
     public function down(): void

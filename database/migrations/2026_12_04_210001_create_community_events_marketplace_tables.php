@@ -8,7 +8,8 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('community_posts', function (Blueprint $table): void {
+        if (! Schema::hasTable('community_posts')) {
+            Schema::create('community_posts', function (Blueprint $table): void {
             $table->id();
             $table->foreignId('society_id')->constrained('societies')->cascadeOnDelete();
             $table->foreignId('author_user_id')->constrained('users')->cascadeOnDelete();
@@ -27,9 +28,11 @@ return new class extends Migration
             $table->softDeletes();
 
             $table->index(['society_id', 'moderation_status', 'category']);
-        });
+            });
+        }
 
-        Schema::create('community_post_likes', function (Blueprint $table): void {
+        if (! Schema::hasTable('community_post_likes')) {
+            Schema::create('community_post_likes', function (Blueprint $table): void {
             $table->id();
             $table->foreignId('society_id')->constrained('societies')->cascadeOnDelete();
             $table->foreignId('community_post_id')->constrained('community_posts')->cascadeOnDelete();
@@ -37,9 +40,11 @@ return new class extends Migration
             $table->timestamps();
 
             $table->unique(['community_post_id', 'user_id']);
-        });
+            });
+        }
 
-        Schema::create('community_post_comments', function (Blueprint $table): void {
+        if (! Schema::hasTable('community_post_comments')) {
+            Schema::create('community_post_comments', function (Blueprint $table): void {
             $table->id();
             $table->foreignId('society_id')->constrained('societies')->cascadeOnDelete();
             $table->foreignId('community_post_id')->constrained('community_posts')->cascadeOnDelete();
@@ -49,9 +54,11 @@ return new class extends Migration
             $table->timestamps();
 
             $table->index(['society_id', 'community_post_id']);
-        });
+            });
+        }
 
-        Schema::create('society_events', function (Blueprint $table): void {
+        if (! Schema::hasTable('society_events')) {
+            Schema::create('society_events', function (Blueprint $table): void {
             $table->id();
             $table->foreignId('society_id')->constrained('societies')->cascadeOnDelete();
             $table->foreignId('organizer_user_id')->constrained('users')->cascadeOnDelete();
@@ -71,9 +78,11 @@ return new class extends Migration
             $table->softDeletes();
 
             $table->index(['society_id', 'status', 'starts_at']);
-        });
+            });
+        }
 
-        Schema::create('event_rsvps', function (Blueprint $table): void {
+        if (! Schema::hasTable('event_rsvps')) {
+            Schema::create('event_rsvps', function (Blueprint $table): void {
             $table->id();
             $table->foreignId('society_id')->constrained('societies')->cascadeOnDelete();
             $table->foreignId('society_event_id')->constrained('society_events')->cascadeOnDelete();
@@ -84,9 +93,11 @@ return new class extends Migration
             $table->timestamps();
 
             $table->unique(['society_event_id', 'user_id']);
-        });
+            });
+        }
 
-        Schema::create('event_expenses', function (Blueprint $table): void {
+        if (! Schema::hasTable('event_expenses')) {
+            Schema::create('event_expenses', function (Blueprint $table): void {
             $table->id();
             $table->foreignId('society_id')->constrained('societies')->cascadeOnDelete();
             $table->foreignId('society_event_id')->constrained('society_events')->cascadeOnDelete();
@@ -98,9 +109,11 @@ return new class extends Migration
             $table->timestamps();
 
             $table->index(['society_id', 'society_event_id']);
-        });
+            });
+        }
 
-        Schema::create('marketplace_listings', function (Blueprint $table): void {
+        if (! Schema::hasTable('marketplace_listings')) {
+            Schema::create('marketplace_listings', function (Blueprint $table): void {
             $table->id();
             $table->foreignId('society_id')->constrained('societies')->cascadeOnDelete();
             $table->foreignId('seller_user_id')->constrained('users')->cascadeOnDelete();
@@ -118,9 +131,11 @@ return new class extends Migration
             $table->softDeletes();
 
             $table->index(['society_id', 'status', 'listing_type']);
-        });
+            });
+        }
 
-        Schema::create('local_service_providers', function (Blueprint $table): void {
+        if (! Schema::hasTable('local_service_providers')) {
+            Schema::create('local_service_providers', function (Blueprint $table): void {
             $table->id();
             $table->foreignId('society_id')->constrained('societies')->cascadeOnDelete();
             $table->string('name', 150);
@@ -136,7 +151,8 @@ return new class extends Migration
             $table->softDeletes();
 
             $table->index(['society_id', 'category', 'is_active']);
-        });
+            });
+        }
     }
 
     public function down(): void

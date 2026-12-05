@@ -8,7 +8,8 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('parking_slots', function (Blueprint $table): void {
+        if (! Schema::hasTable('parking_slots')) {
+            Schema::create('parking_slots', function (Blueprint $table): void {
             $table->id();
             $table->foreignId('society_id')->constrained('societies')->cascadeOnDelete();
             $table->foreignId('building_id')->nullable()->constrained('buildings')->nullOnDelete();
@@ -23,9 +24,11 @@ return new class extends Migration
 
             $table->unique(['society_id', 'slot_code']);
             $table->index(['society_id', 'status']);
-        });
+            });
+        }
 
-        Schema::create('parking_allocations', function (Blueprint $table): void {
+        if (! Schema::hasTable('parking_allocations')) {
+            Schema::create('parking_allocations', function (Blueprint $table): void {
             $table->id();
             $table->foreignId('society_id')->constrained('societies')->cascadeOnDelete();
             $table->foreignId('parking_slot_id')->constrained('parking_slots')->cascadeOnDelete();
@@ -43,9 +46,11 @@ return new class extends Migration
 
             $table->index(['society_id', 'parking_slot_id', 'status']);
             $table->index(['society_id', 'flat_id']);
-        });
+            });
+        }
 
-        Schema::create('staff_members', function (Blueprint $table): void {
+        if (! Schema::hasTable('staff_members')) {
+            Schema::create('staff_members', function (Blueprint $table): void {
             $table->id();
             $table->foreignId('society_id')->constrained('societies')->cascadeOnDelete();
             $table->foreignId('user_id')->nullable()->constrained('users')->nullOnDelete();
@@ -64,9 +69,11 @@ return new class extends Migration
 
             $table->unique(['society_id', 'employee_code']);
             $table->index(['society_id', 'role_type', 'status']);
-        });
+            });
+        }
 
-        Schema::create('staff_attendances', function (Blueprint $table): void {
+        if (! Schema::hasTable('staff_attendances')) {
+            Schema::create('staff_attendances', function (Blueprint $table): void {
             $table->id();
             $table->foreignId('society_id')->constrained('societies')->cascadeOnDelete();
             $table->foreignId('staff_member_id')->constrained('staff_members')->cascadeOnDelete();
@@ -79,10 +86,12 @@ return new class extends Migration
             $table->string('remarks', 300)->nullable();
             $table->timestamps();
 
-            $table->index(['society_id', 'attendance_date', 'staff_member_id']);
-        });
+            $table->index(['society_id', 'attendance_date', 'staff_member_id'], 'sa_soc_date_staff_idx');
+            });
+        }
 
-        Schema::create('staff_leaves', function (Blueprint $table): void {
+        if (! Schema::hasTable('staff_leaves')) {
+            Schema::create('staff_leaves', function (Blueprint $table): void {
             $table->id();
             $table->foreignId('society_id')->constrained('societies')->cascadeOnDelete();
             $table->foreignId('staff_member_id')->constrained('staff_members')->cascadeOnDelete();
@@ -97,9 +106,11 @@ return new class extends Migration
             $table->timestamps();
 
             $table->index(['society_id', 'staff_member_id', 'status']);
-        });
+            });
+        }
 
-        Schema::create('facilities', function (Blueprint $table): void {
+        if (! Schema::hasTable('facilities')) {
+            Schema::create('facilities', function (Blueprint $table): void {
             $table->id();
             $table->foreignId('society_id')->constrained('societies')->cascadeOnDelete();
             $table->string('name', 150);
@@ -117,9 +128,11 @@ return new class extends Migration
             $table->softDeletes();
 
             $table->index(['society_id', 'is_active']);
-        });
+            });
+        }
 
-        Schema::create('facility_bookings', function (Blueprint $table): void {
+        if (! Schema::hasTable('facility_bookings')) {
+            Schema::create('facility_bookings', function (Blueprint $table): void {
             $table->id();
             $table->foreignId('society_id')->constrained('societies')->cascadeOnDelete();
             $table->foreignId('facility_id')->constrained('facilities')->cascadeOnDelete();
@@ -140,7 +153,8 @@ return new class extends Migration
 
             $table->unique(['society_id', 'booking_code']);
             $table->index(['society_id', 'facility_id', 'booking_date', 'status'], 'fb_soc_fac_date_status_idx');
-        });
+            });
+        }
     }
 
     public function down(): void
